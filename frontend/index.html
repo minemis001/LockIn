@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>LockIn: Agree, Record, Verify</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="terkunci">
+<header>
+  <div><h1>LockIn</h1><p>Agree, Record, Verify</p></div>
+  <div class="wallet"><button id="btnWallet" class="sekunder">Hubungkan MetaMask</button><small id="wallet">Belum terhubung</small></div>
+</header>
+<main>
+  <p id="notif" class="notif" role="status" hidden></p>
+  <section class="panel" id="p1">
+    <h2><b>1</b>Masuk</h2>
+    <div id="formLogin" class="baris">
+      <input id="inEmail" type="email" placeholder="email" autocomplete="username">
+      <input id="inPass" type="password" placeholder="password" autocomplete="current-password">
+      <button id="btnMasuk">Masuk</button>
+    </div>
+    <div id="infoUser" class="baris" hidden><span id="namaUser"></span><button id="btnKeluar" class="sekunder">Keluar</button></div>
+    <small>Akun demo: andi@lockin.test, budi@lockin.test, admin@lockin.test (password demo1234).</small>
+  </section>
+
+  <section class="panel kunci" id="p2">
+    <h2><b>2</b>Buat catatan hutang</h2>
+    <div class="grid">
+      <label>Pihak lawan<select id="selPihak"></select></label>
+      <label>Peran saya<select id="selPeran"><option value="pemberi">Pemberi hutang</option><option value="penerima">Penerima hutang</option></select></label>
+      <label>Nominal (Rp)<input id="inNominal" type="number" min="1" step="0.01" placeholder="500000"></label>
+      <label>Jatuh tempo<input id="inTempo" type="date"></label>
+    </div>
+    <label>Keterangan<input id="inKet" maxlength="200" placeholder="Pinjaman untuk biaya kuliah"></label>
+    <button id="btnBuat">Kirim untuk disetujui</button>
+    <small id="pesanBuat"></small>
+  </section>
+
+  <section class="panel kunci" id="p3">
+    <h2><b>3</b>Catatan saya</h2>
+    <div id="daftar"></div>
+  </section>
+
+  <section class="panel kunci" id="p4">
+    <h2><b>4</b>Verifikasi</h2>
+    <div class="baris">
+      <select id="selVerif"></select>
+      <button id="btnVerif">Verifikasi</button>
+    </div>
+    <div id="hasil" class="hasil" hidden></div>
+  </section>
+
+  <section class="panel kunci" id="p5">
+    <h2><b>5</b>Riwayat aktivitas</h2>
+    <ul id="log"></ul>
+  </section>
+</main>
+<script type="module" src="main.js"></script>
+</body>
+</html>
