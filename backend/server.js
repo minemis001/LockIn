@@ -6,6 +6,10 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import crypto from "node:crypto";
 import { JsonRpcProvider, Wallet, Contract } from "ethers";
+import { SURAT_JUDUL, SURAT_PEMBUKA, SURAT_POIN, SURAT_CENTANG, buatSuratPdf } from "./surat.js";
+
+// Batas nominal peringatan (rupiah). Ubah di .env. Nominal >= batas: kedua pihak wajib centang "Saya paham".
+const BATAS = Number(process.env.BATAS_PERINGATAN) || 5000000;
 
 // ===== ATURAN HASH (harus sama dengan frontend) =====
 // teks = pemberi_id|penerima_id|nominal (2 desimal)|jatuh_tempo (YYYY-MM-DD)|keterangan (trim)|salt
@@ -51,6 +55,8 @@ app.post("/api/login", h(async (req, res) => {
   res.json({ token: jwt.sign({ id: u.id, nama: u.nama, role: u.role }, process.env.JWT_SECRET, { expiresIn: "8h" }), user: { id: u.id, nama: u.nama, role: u.role } });
 }));
 
+app.get("/api/config", auth, (req, res) => res.json({ batas_peringatan: BATAS, surat: { judul: SURAT_JUDUL, pembuka: SURAT_PEMBUKA, poin: SURAT_POIN, centang: SURAT_CENTANG } }));
+
 app.get("/api/users", auth, h(async (req, res) => {
   const [rows] = await db.query("SELECT id,nama,role FROM users WHERE role='user' AND id<>?", [req.user.id]);
   res.json(rows);
@@ -64,13 +70,16 @@ app.get("/api/records", auth, h(async (req, res) => {
 }));
 
 app.post("/api/records", auth, h(async (req, res) => {
-  const { pihak_id, peran, nominal, jatuh_tempo, keterangan } = req.body;
+  const { pihak_id, peran, nominal, jatuh_tempo, keterangan, paham } = req.body;
   if (!(nominal > 0) || !jatuh_tempo || !keterangan?.trim() || !pihak_id || pihak_id === req.user.id) return res.status(400).json({ error: "Data tidak lengkap" });
+  const peringatan = Number(nominal) >= BATAS ? 1 : 0;
+  if (peringatan && paham !== true) return res.status(400).json({ error: "Nominal melewati batas peringatan. Centang pernyataan paham terlebih dahulu." });
   const saya = peran === "pemberi";
   const data = { pemberi_id: saya ? req.user.id : pihak_id, penerima_id: saya ? pihak_id : req.user.id, nominal: Number(nominal), jatuh_tempo, keterangan: keterangan.trim() };
-  const [r] = await db.query("INSERT INTO records (pembuat_id,pihak_id,data,status) VALUES (?,?,?,'menunggu')", [req.user.id, pihak_id, JSON.stringify(data)]);
+  const [r] = await db.query("INSERT INTO records (pembuat_id,pihak_id,data,status,peringatan) VALUES (?,?,?,'menunggu',?)", [req.user.id, pihak_id, JSON.stringify(data), peringatan]);
   await db.query("INSERT INTO approvals (record_id,user_id) VALUES (?,?)", [r.insertId, pihak_id]);
   await log(req.user.id, r.insertId, "buat", `dikirim ke user ${pihak_id}`);
+  if (peringatan) await log(req.user.id, r.insertId, "paham_peringatan", "pembuat centang saat membuat catatan");
   res.status(201).json({ id: r.insertId });
 }));
 
@@ -78,6 +87,8 @@ app.post("/api/records", auth, h(async (req, res) => {
 app.post("/api/records/:id/setuju", auth, h(async (req, res) => {
   const r = await ambil(req, res); if (!r) return;
   if (r.pihak_id !== req.user.id || r.status !== "menunggu") return res.status(403).json({ error: "Tidak bisa menyetujui catatan ini" });
+  if (r.peringatan && req.body?.paham !== true) return res.status(400).json({ error: "Catatan ini melewati batas peringatan. Centang pernyataan paham terlebih dahulu." });
+  if (r.peringatan) await log(req.user.id, r.id, "paham_peringatan", "penyetuju centang saat menyetujui catatan");
   const salt = crypto.randomBytes(16).toString("hex");
   await db.query("UPDATE records SET status='disetujui', salt=?, hash=? WHERE id=?", [salt, hitungHash(r.data, salt), r.id]);
   await db.query("UPDATE approvals SET keputusan='setuju', waktu=NOW() WHERE record_id=? AND user_id=?", [r.id, req.user.id]);
@@ -92,6 +103,17 @@ app.post("/api/records/:id/tolak", auth, h(async (req, res) => {
   await db.query("UPDATE approvals SET keputusan='tolak', alasan=?, waktu=NOW() WHERE record_id=? AND user_id=?", [req.body.alasan || null, r.id, req.user.id]);
   await log(req.user.id, r.id, "tolak");
   res.json({ ok: true });
+}));
+
+// Surat peringatan PDF: hanya untuk catatan yang melewati batas, hanya pihak terkait atau pengelola.
+app.get("/api/records/:id/surat", auth, h(async (req, res) => {
+  const r = await ambil(req, res); if (!r) return;
+  if (!r.peringatan) return res.status(400).json({ error: "Catatan ini tidak melewati batas peringatan" });
+  const [us] = await db.query("SELECT id,nama FROM users WHERE id IN (?,?)", [r.data.pemberi_id, r.data.penerima_id]);
+  const n = id => us.find(u => u.id === id)?.nama || "#" + id;
+  res.setHeader("Content-Type", "application/pdf");
+  res.setHeader("Content-Disposition", `attachment; filename="surat-peringatan-lockin-${r.id}.pdf"`);
+  buatSuratPdf(res, { id: r.id, data: r.data, pemberi: n(r.data.pemberi_id), penerima: n(r.data.penerima_id), batas: BATAS });
 }));
 
 // Kirim hash ke Sepolia: hanya pengelola, hanya catatan 'disetujui'.

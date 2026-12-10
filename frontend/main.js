@@ -3,7 +3,7 @@ import { SEPOLIA_CHAIN_ID, API_URL } from "./config.js";
 
 // Hash dihitung di backend (aturan format ada di komentar backend/server.js).
 let token = sessionStorage.getItem("token"), me = JSON.parse(sessionStorage.getItem("me") || "null");
-let users = [], records = [], logs = [];
+let users = [], records = [], logs = [], cfg = null;
 const $ = id => document.getElementById(id);
 const nama = id => (id === me?.id ? me : users.find(u => u.id === id))?.nama || "#" + id;
 const rp = n => "Rp " + Number(n).toLocaleString("id-ID");
@@ -18,8 +18,23 @@ async function api(path, { method = "GET", body } = {}) {
 function notif(teks, err = false) { const n = $("notif"); n.hidden = !teks; n.textContent = teks; n.className = "notif" + (err ? " err" : ""); }
 const jalan = (fn, tunggu) => async (...a) => { try { if (tunggu) notif(tunggu); await fn(...a); if (tunggu) notif(""); } catch (e) { notif(e.message, true); } };
 
+// ===== SURAT PERINGATAN (isi dari backend/surat.js lewat /api/config) =====
+const suratHtml = () => `<h3>${esc(cfg.surat.judul)}</h3><span>${esc(cfg.surat.pembuka)}</span><ol>${cfg.surat.poin.map(p => `<li>${esc(p)}</li>`).join("")}</ol>`;
+const cekHtml = () => `<label class="cek"><input type="checkbox" class="paham"> ${esc(cfg.surat.centang)}</label>`;
+function suratBuat() { // tampil di form buat catatan jika nominal >= batas
+  const b = $("suratBuat"), perlu = cfg && +$("inNominal").value >= cfg.batas_peringatan;
+  if (perlu && b.hidden) b.innerHTML = suratHtml() + cekHtml();
+  b.hidden = !perlu;
+}
+$("inNominal").oninput = suratBuat;
+async function unduhSurat(id) {
+  const r = await fetch(API_URL + `/api/records/${id}/surat`, { headers: { Authorization: "Bearer " + token } });
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "Gagal mengunduh surat");
+  const a = document.createElement("a"); a.href = URL.createObjectURL(await r.blob()); a.download = `surat-peringatan-lockin-${id}.pdf`; a.click(); URL.revokeObjectURL(a.href);
+}
+
 async function muat() {
-  [users, records, logs] = await Promise.all([api("/api/users"), api("/api/records"), api("/api/logs")]);
+  [users, records, logs, cfg] = await Promise.all([api("/api/users"), api("/api/records"), api("/api/logs"), api("/api/config")]);
   render();
 }
 function render() {
@@ -35,6 +50,7 @@ function render() {
 }
 function kartu(r) {
   const d = r.data, aksi = [];
+  if (r.status === "menunggu" && r.pihak_id === me.id && r.peringatan) aksi.push(`<details open><summary>Surat peringatan (wajib dibaca sebelum menyetujui)</summary><div class="surat">${suratHtml()}</div></details>${cekHtml()}`);
   if (r.status === "menunggu" && r.pihak_id === me.id) aksi.push(`<button data-a="setuju" data-id="${r.id}">Setuju</button><button class="bahaya" data-a="tolak" data-id="${r.id}">Tolak</button>`);
   const terlibat = r.pembuat_id === me.id || r.pihak_id === me.id, lawan = nama(r.pembuat_id === me.id ? r.pihak_id : r.pembuat_id);
   if (r.status === "tercatat" && terlibat) aksi.push(`<button class="sekunder" data-a="minta-selesai" data-id="${r.id}">Ajukan selesai</button>`);
@@ -45,6 +61,7 @@ function kartu(r) {
   <small>Jatuh tempo ${esc(d.jatuh_tempo)} · ${esc(d.keterangan)} · dibuat ${esc(nama(r.pembuat_id))}</small>
   ${r.hash ? `<span class="mono">hash: ${r.hash}</span>` : ""}${r.tx_hash ? `<span class="mono">tx: ${r.tx_hash}</span>` : ""}
   ${r.hash_selesai ? `<span class="mono">hash selesai: ${r.hash_selesai}</span>` : ""}${r.tx_selesai ? `<span class="mono">tx selesai: ${r.tx_selesai}</span>` : ""}
+  ${r.peringatan ? `<div class="baris"><small>Melewati batas peringatan (${rp(cfg.batas_peringatan)}).</small><button class="sekunder" data-a="surat" data-id="${r.id}">Unduh surat PDF</button></div>` : ""}
   ${aksi.length ? `<div class="baris">${aksi.join("")}</div>` : ""}</article>`;
 }
 
@@ -58,15 +75,24 @@ $("btnMasuk").onclick = jalan(async () => {
 
 $("btnBuat").onclick = jalan(async () => {
   const body = { pihak_id: +$("selPihak").value, peran: $("selPeran").value, nominal: +$("inNominal").value, jatuh_tempo: $("inTempo").value, keterangan: $("inKet").value };
+  if (!$("suratBuat").hidden) { if (!$("suratBuat").querySelector(".paham").checked) throw new Error("Nominal melewati batas peringatan. Baca surat dan centang pernyataan paham."); body.paham = true; }
   if (!(body.nominal > 0) || !body.jatuh_tempo || !body.keterangan.trim()) throw new Error("Lengkapi nominal, jatuh tempo, dan keterangan.");
   await api("/api/records", { method: "POST", body });
   $("pesanBuat").textContent = "Terkirim. Menunggu persetujuan pihak lawan.";
-  $("inNominal").value = $("inKet").value = ""; await muat();
+  $("inNominal").value = $("inKet").value = ""; await muat(); suratBuat();
 });
 
 $("daftar").onclick = e => {
   const a = e.target.dataset.a, id = e.target.dataset.id; if (!a) return;
-  jalan(async () => { await api(`/api/records/${id}/${a}`, { method: "POST" }); await muat(); }, a.startsWith("catat") ? "Mengirim hash ke Sepolia, tunggu konfirmasi…" : "")();
+  if (a === "surat") return jalan(() => unduhSurat(id))();
+  jalan(async () => {
+    const body = {};
+    if (a === "setuju" && records.find(r => r.id == id)?.peringatan) {
+      if (!e.target.closest(".kartu").querySelector(".paham")?.checked) throw new Error("Baca surat peringatan dan centang pernyataan paham dulu.");
+      body.paham = true;
+    }
+    await api(`/api/records/${id}/${a}`, { method: "POST", body }); await muat();
+  }, a.startsWith("catat") ? "Mengirim hash ke Sepolia, tunggu konfirmasi…" : "")();
 };
 
 $("btnVerif").onclick = jalan(async () => {

@@ -39,6 +39,7 @@ CREATE TABLE records (
   hash        CHAR(66) NULL,                    -- 0x + 64 hex (SHA-256)
   tx_hash     CHAR(66) NULL,                    -- hash transaksi Sepolia
   waktu_chain DATETIME NULL,                    -- waktu dari kontrak
+  peringatan  TINYINT(1) NOT NULL DEFAULT 0,    -- 1 jika nominal >= BATAS_PERINGATAN saat dibuat
   selesai_at  DATETIME NULL,                    -- kapan ditandai selesai
   selesai_diminta_oleh INT UNSIGNED NULL,       -- user yang mengajukan selesai
   selesai_ts  BIGINT UNSIGNED NULL,             -- waktu persetujuan selesai (detik Unix, ikut di-hash)

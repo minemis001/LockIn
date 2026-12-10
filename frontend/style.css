@@ -29,6 +29,10 @@ small{color:var(--redup)}
 .hasil.cocok{color:var(--ok)}.hasil.tidak{color:var(--bad)}
 ul{list-style:none;margin:0;padding:0;display:grid;gap:6px;font-size:.9rem}
 li time{color:var(--redup);margin-right:8px}
+.surat{border:1px solid var(--warn);border-radius:8px;padding:12px 14px;display:grid;gap:8px;font-size:.9rem}
+.surat h3{margin:0;font-size:1rem}.surat ol{margin:0;padding-left:20px;display:grid;gap:4px}
+.cek{display:flex;gap:8px;align-items:center;font-weight:600}.cek input{width:auto}
+.kartu details{font-size:.9rem}.kartu summary{cursor:pointer;color:var(--warn)}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 .notif{margin:0;padding:10px 14px;border-radius:8px;border:1px solid var(--warn);color:var(--warn)}
 .notif.err{border-color:var(--bad);color:var(--bad)}
