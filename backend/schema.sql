@@ -33,18 +33,25 @@ CREATE TABLE records (
   pembuat_id  INT UNSIGNED NOT NULL,            -- pihak yang membuat
   pihak_id    INT UNSIGNED NOT NULL,            -- pihak lawan yang menyetujui
   data        JSON NOT NULL,
-  status      ENUM('draf','menunggu','disetujui','tercatat','ditolak','selesai')
+  status      ENUM('draf','menunggu','disetujui','tercatat','ditolak','selesai','menunggu_selesai','selesai_disetujui')
               NOT NULL DEFAULT 'draf',
   salt        CHAR(32) NULL,                    -- dibuat saat disetujui
   hash        CHAR(66) NULL,                    -- 0x + 64 hex (SHA-256)
   tx_hash     CHAR(66) NULL,                    -- hash transaksi Sepolia
   waktu_chain DATETIME NULL,                    -- waktu dari kontrak
   selesai_at  DATETIME NULL,                    -- kapan ditandai selesai
+  selesai_diminta_oleh INT UNSIGNED NULL,       -- user yang mengajukan selesai
+  selesai_ts  BIGINT UNSIGNED NULL,             -- waktu persetujuan selesai (detik Unix, ikut di-hash)
+  salt_selesai CHAR(32) NULL,
+  hash_selesai CHAR(66) NULL,                   -- hash penyelesaian
+  tx_selesai  CHAR(66) NULL,                    -- transaksi Sepolia hash penyelesaian
+  waktu_selesai_chain DATETIME NULL,
   created_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
               ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   UNIQUE KEY uq_records_hash (hash),
+  UNIQUE KEY uq_records_hash_selesai (hash_selesai),
   KEY idx_records_pembuat (pembuat_id),
   KEY idx_records_pihak (pihak_id),
   KEY idx_records_status (status),

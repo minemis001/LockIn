@@ -14,6 +14,12 @@ import { JsonRpcProvider, Wallet, Contract } from "ethers";
 const kanon = (d, salt) => [d.pemberi_id, d.penerima_id, Number(d.nominal).toFixed(2), d.jatuh_tempo, String(d.keterangan).trim(), salt].join("|");
 const hitungHash = (d, salt) => "0x" + crypto.createHash("sha256").update(kanon(d, salt)).digest("hex");
 
+// ===== ATURAN HASH PENYELESAIAN =====
+// teks = "selesai"|hash catatan awal|id catatan|pemberi_id|penerima_id|selesai_ts (detik Unix, bilangan bulat)|salt_selesai
+// hash_selesai = "0x" + SHA-256(teks). Dibuat saat pihak lawan menyetujui selesai, lalu dikirim ke Sepolia oleh pengelola.
+// Karena hash catatan awal ikut di dalamnya, perubahan pada catatan awal juga merusak hash penyelesaian.
+const hitungHashSelesai = r => "0x" + crypto.createHash("sha256").update(["selesai", r.hash, r.id, r.data.pemberi_id, r.data.penerima_id, r.selesai_ts, r.salt_selesai].join("|")).digest("hex");
+
 const db = mysql.createPool({ host: process.env.DB_HOST, user: process.env.DB_USER, password: process.env.DB_PASS, database: process.env.DB_NAME });
 const kontrak = process.env.ADMIN_PRIVATE_KEY && process.env.CONTRACT_ADDRESS
   ? new Contract(process.env.CONTRACT_ADDRESS,
@@ -102,25 +108,70 @@ app.post("/api/records/:id/catat", auth, h(async (req, res) => {
   res.json({ tx_hash: tx.hash });
 }));
 
-// Selesai: hanya pemberi hutang, hanya catatan 'tercatat'. Hash di blockchain tidak berubah.
-app.post("/api/records/:id/selesai", auth, h(async (req, res) => {
+// ===== SELESAI DENGAN PERSETUJUAN DUA PIHAK =====
+// Alur: tercatat -> menunggu_selesai -> selesai_disetujui -> selesai (hash penyelesaian tercatat di Sepolia).
+// Jika pihak lawan menolak, status kembali ke tercatat.
+const terlibat = (u, r) => r.pembuat_id === u.id || r.pihak_id === u.id;
+
+app.post("/api/records/:id/minta-selesai", auth, h(async (req, res) => {
   const r = await ambil(req, res); if (!r) return;
-  if (r.data.pemberi_id !== req.user.id || r.status !== "tercatat") return res.status(403).json({ error: "Tidak bisa menandai selesai catatan ini" });
-  await db.query("UPDATE records SET status='selesai', selesai_at=NOW() WHERE id=?", [r.id]);
-  await log(req.user.id, r.id, "selesai");
+  if (!terlibat(req.user, r) || r.status !== "tercatat") return res.status(403).json({ error: "Tidak bisa mengajukan selesai untuk catatan ini" });
+  await db.query("UPDATE records SET status='menunggu_selesai', selesai_diminta_oleh=? WHERE id=?", [req.user.id, r.id]);
+  await log(req.user.id, r.id, "minta_selesai");
   res.json({ ok: true });
 }));
 
+app.post("/api/records/:id/tolak-selesai", auth, h(async (req, res) => {
+  const r = await ambil(req, res); if (!r) return;
+  if (!terlibat(req.user, r) || r.status !== "menunggu_selesai" || r.selesai_diminta_oleh === req.user.id) return res.status(403).json({ error: "Tidak bisa menolak pengajuan selesai ini" });
+  await db.query("UPDATE records SET status='tercatat', selesai_diminta_oleh=NULL WHERE id=?", [r.id]);
+  await log(req.user.id, r.id, "tolak_selesai");
+  res.json({ ok: true });
+}));
+
+// Setuju selesai: hanya pihak lawan dari yang mengajukan. Di sini hash penyelesaian dihitung dan dikunci.
+app.post("/api/records/:id/setuju-selesai", auth, h(async (req, res) => {
+  const r = await ambil(req, res); if (!r) return;
+  if (!terlibat(req.user, r) || r.status !== "menunggu_selesai" || r.selesai_diminta_oleh === req.user.id) return res.status(403).json({ error: "Tidak bisa menyetujui selesai untuk catatan ini" });
+  const ts = Math.floor(Date.now() / 1000), salt = crypto.randomBytes(16).toString("hex");
+  const hash = hitungHashSelesai({ ...r, selesai_ts: ts, salt_selesai: salt });
+  await db.query("UPDATE records SET status='selesai_disetujui', selesai_ts=?, salt_selesai=?, hash_selesai=? WHERE id=?", [ts, salt, hash, r.id]);
+  await log(req.user.id, r.id, "setuju_selesai");
+  res.json({ ok: true });
+}));
+
+// Kirim hash penyelesaian ke Sepolia: hanya pengelola, hanya catatan 'selesai_disetujui'.
+app.post("/api/records/:id/catat-selesai", auth, h(async (req, res) => {
+  if (req.user.role !== "pengelola") return res.status(403).json({ error: "Hanya pengelola" });
+  if (!kontrak) return res.status(503).json({ error: "Isi ADMIN_PRIVATE_KEY dan CONTRACT_ADDRESS di .env" });
+  const r = await ambil(req, res); if (!r) return;
+  if (r.status !== "selesai_disetujui") return res.status(400).json({ error: "Penyelesaian belum disetujui kedua pihak atau sudah tercatat" });
+  const tx = await kontrak.catat(r.hash_selesai);
+  await tx.wait();
+  const [, waktu] = await kontrak.verifikasi(r.hash_selesai);
+  await db.query("UPDATE records SET status='selesai', tx_selesai=?, waktu_selesai_chain=?, selesai_at=NOW() WHERE id=?", [tx.hash, new Date(Number(waktu) * 1000), r.id]);
+  await log(req.user.id, r.id, "catat_selesai", tx.hash);
+  res.json({ tx_hash: tx.hash });
+}));
+
 // Verifikasi: hitung ulang hash dari data di database, lalu cocokkan dengan hash tersimpan DAN hash di blockchain.
+// Untuk catatan 'selesai', hash penyelesaian ikut diperiksa dengan cara yang sama.
 app.get("/api/records/:id/verifikasi", auth, h(async (req, res) => {
   if (!kontrak) return res.status(503).json({ error: "Isi ADMIN_PRIVATE_KEY dan CONTRACT_ADDRESS di .env" });
   const r = await ambil(req, res); if (!r) return;
-  if (!["tercatat", "selesai"].includes(r.status)) return res.status(400).json({ error: "Catatan belum tercatat di blockchain" });
+  if (!["tercatat", "menunggu_selesai", "selesai_disetujui", "selesai"].includes(r.status)) return res.status(400).json({ error: "Catatan belum tercatat di blockchain" });
   const baru = hitungHash(r.data, r.salt);
   const [ada, waktu] = await kontrak.verifikasi(baru);
-  const cocok = ada && baru === r.hash;
+  const cocokAwal = ada && baru === r.hash;
+  let selesai = null;
+  if (r.status === "selesai" && r.hash_selesai) {
+    const bs = hitungHashSelesai(r);
+    const [adaS, waktuS] = await kontrak.verifikasi(bs);
+    selesai = { cocok: adaS && bs === r.hash_selesai, hash_dihitung: bs, hash_tersimpan: r.hash_selesai, waktu_chain: adaS ? new Date(Number(waktuS) * 1000) : null };
+  }
+  const cocok = cocokAwal && (!selesai || selesai.cocok);
   await log(req.user.id, r.id, "verifikasi", cocok ? "cocok" : "tidak cocok");
-  res.json({ cocok, hash_dihitung: baru, hash_tersimpan: r.hash, waktu_chain: ada ? new Date(Number(waktu) * 1000) : null });
+  res.json({ cocok, cocok_awal: cocokAwal, hash_dihitung: baru, hash_tersimpan: r.hash, waktu_chain: ada ? new Date(Number(waktu) * 1000) : null, selesai, selesai_tanpa_bukti: r.status === "selesai" && !r.hash_selesai });
 }));
 
 app.get("/api/logs", auth, h(async (req, res) => {
