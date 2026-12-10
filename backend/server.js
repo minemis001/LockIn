@@ -102,11 +102,20 @@ app.post("/api/records/:id/catat", auth, h(async (req, res) => {
   res.json({ tx_hash: tx.hash });
 }));
 
+// Selesai: hanya pemberi hutang, hanya catatan 'tercatat'. Hash di blockchain tidak berubah.
+app.post("/api/records/:id/selesai", auth, h(async (req, res) => {
+  const r = await ambil(req, res); if (!r) return;
+  if (r.data.pemberi_id !== req.user.id || r.status !== "tercatat") return res.status(403).json({ error: "Tidak bisa menandai selesai catatan ini" });
+  await db.query("UPDATE records SET status='selesai', selesai_at=NOW() WHERE id=?", [r.id]);
+  await log(req.user.id, r.id, "selesai");
+  res.json({ ok: true });
+}));
+
 // Verifikasi: hitung ulang hash dari data di database, lalu cocokkan dengan hash tersimpan DAN hash di blockchain.
 app.get("/api/records/:id/verifikasi", auth, h(async (req, res) => {
   if (!kontrak) return res.status(503).json({ error: "Isi ADMIN_PRIVATE_KEY dan CONTRACT_ADDRESS di .env" });
   const r = await ambil(req, res); if (!r) return;
-  if (r.status !== "tercatat") return res.status(400).json({ error: "Catatan belum tercatat di blockchain" });
+  if (!["tercatat", "selesai"].includes(r.status)) return res.status(400).json({ error: "Catatan belum tercatat di blockchain" });
   const baru = hitungHash(r.data, r.salt);
   const [ada, waktu] = await kontrak.verifikasi(baru);
   const cocok = ada && baru === r.hash;

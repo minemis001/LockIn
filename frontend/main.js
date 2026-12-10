@@ -29,13 +29,14 @@ function render() {
   $("namaUser").textContent = `Masuk sebagai ${me.nama} (${me.role})`;
   $("selPihak").innerHTML = users.map(u => `<option value="${u.id}">${esc(u.nama)}</option>`).join("");
   $("daftar").innerHTML = records.length ? records.map(kartu).join("") : "<small>Belum ada catatan. Buat satu di panel 2.</small>";
-  const tercatat = records.filter(r => r.status === "tercatat");
+  const tercatat = records.filter(r => ["tercatat", "selesai"].includes(r.status));
   $("selVerif").innerHTML = tercatat.map(r => `<option value="${r.id}">#${r.id} ${esc(nama(r.data.pemberi_id))} → ${esc(nama(r.data.penerima_id))} ${rp(r.data.nominal)}</option>`).join("") || `<option value="">Belum ada catatan tercatat</option>`;
   $("log").innerHTML = logs.map(l => `<li><time>${new Date(l.created_at).toLocaleString("id-ID")}</time>${esc(l.nama || "-")}: ${esc(l.aksi)}${l.detail ? " – " + esc(l.detail) : ""}</li>`).join("");
 }
 function kartu(r) {
   const d = r.data, aksi = [];
   if (r.status === "menunggu" && r.pihak_id === me.id) aksi.push(`<button data-a="setuju" data-id="${r.id}">Setuju</button><button class="bahaya" data-a="tolak" data-id="${r.id}">Tolak</button>`);
+  if (r.status === "tercatat" && d.pemberi_id === me.id) aksi.push(`<button class="sekunder" data-a="selesai" data-id="${r.id}">Tandai selesai</button>`);
   if (r.status === "disetujui" && me.role === "pengelola") aksi.push(`<button data-a="catat" data-id="${r.id}">Kirim hash ke Sepolia</button>`);
   return `<article class="kartu"><header><strong>${esc(nama(d.pemberi_id))} → ${esc(nama(d.penerima_id))} · ${rp(d.nominal)}</strong><span class="badge s-${r.status}">${r.status}</span></header>
   <small>Jatuh tempo ${esc(d.jatuh_tempo)} · ${esc(d.keterangan)} · dibuat ${esc(nama(r.pembuat_id))}</small>

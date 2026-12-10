@@ -23,7 +23,7 @@ small{color:var(--redup)}
 .kartu header{padding:0;border:0;justify-content:space-between}
 .kartu strong{font-size:1.02rem}
 .badge{padding:2px 10px;border-radius:99px;font-size:.8rem;border:1px solid currentColor}
-.s-draf,.s-menunggu{color:var(--warn)}.s-disetujui{color:var(--aksen)}.s-tercatat{color:var(--ok)}.s-ditolak{color:var(--bad)}
+.s-draf,.s-menunggu{color:var(--warn)}.s-disetujui{color:var(--aksen)}.s-tercatat{color:var(--ok)}.s-ditolak{color:var(--bad)}.s-selesai{color:var(--teks);opacity:.7}
 .mono{font-family:Consolas,monospace;font-size:.8rem;color:var(--redup);word-break:break-all}
 .hasil{padding:12px 14px;border-radius:8px;border:1px solid}
 .hasil.cocok{color:var(--ok)}.hasil.tidak{color:var(--bad)}
