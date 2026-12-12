@@ -9,7 +9,7 @@ import { JsonRpcProvider, Contract, Interface } from "ethers";
 import { SURAT_JUDUL, SURAT_PEMBUKA, SURAT_POIN, SURAT_CENTANG, buatSuratPdf } from "./surat.js";
 
 // Batas nominal peringatan (rupiah). Ubah di .env. Nominal >= batas: kedua pihak wajib centang "Saya paham".
-const BATAS = Number(process.env.BATAS_PERINGATAN) || 5000000;
+const BATAS = Number(process.env.BATAS_PERINGATAN) || 1000000;
 
 // ===== ATURAN HASH (harus sama dengan frontend) =====
 // teks = pemberi_id|penerima_id|nominal (2 desimal)|jatuh_tempo (YYYY-MM-DD)|keterangan (trim)|salt
