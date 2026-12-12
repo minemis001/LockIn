@@ -5,7 +5,7 @@ import mysql from "mysql2/promise";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import crypto from "node:crypto";
-import { JsonRpcProvider, Wallet, Contract } from "ethers";
+import { JsonRpcProvider, Contract, Interface } from "ethers";
 import { SURAT_JUDUL, SURAT_PEMBUKA, SURAT_POIN, SURAT_CENTANG, buatSuratPdf } from "./surat.js";
 
 // Batas nominal peringatan (rupiah). Ubah di .env. Nominal >= batas: kedua pihak wajib centang "Saya paham".
@@ -20,16 +20,32 @@ const hitungHash = (d, salt) => "0x" + crypto.createHash("sha256").update(kanon(
 
 // ===== ATURAN HASH PENYELESAIAN =====
 // teks = "selesai"|hash catatan awal|id catatan|pemberi_id|penerima_id|selesai_ts (detik Unix, bilangan bulat)|salt_selesai
-// hash_selesai = "0x" + SHA-256(teks). Dibuat saat pihak lawan menyetujui selesai, lalu dikirim ke Sepolia oleh pengelola.
+// hash_selesai = "0x" + SHA-256(teks). Dibuat saat pihak lawan menyetujui selesai, lalu dicatat ke Sepolia oleh pengelola lewat MetaMask.
 // Karena hash catatan awal ikut di dalamnya, perubahan pada catatan awal juga merusak hash penyelesaian.
 const hitungHashSelesai = r => "0x" + crypto.createHash("sha256").update(["selesai", r.hash, r.id, r.data.pemberi_id, r.data.penerima_id, r.selesai_ts, r.salt_selesai].join("|")).digest("hex");
 
 const db = mysql.createPool({ host: process.env.DB_HOST, user: process.env.DB_USER, password: process.env.DB_PASS, database: process.env.DB_NAME });
-const kontrak = process.env.ADMIN_PRIVATE_KEY && process.env.CONTRACT_ADDRESS
-  ? new Contract(process.env.CONTRACT_ADDRESS,
-      ["function catat(bytes32 hash)", "function verifikasi(bytes32 hash) view returns (bool ada, uint256 waktu)"],
-      new Wallet(process.env.ADMIN_PRIVATE_KEY, new JsonRpcProvider(process.env.RPC_URL)))
-  : null;
+// Backend hanya MEMBACA blockchain. Transaksi ditandatangani pengelola di frontend lewat MetaMask.
+const ABI = [
+  "function verifikasi(bytes32 hash) view returns (bool ada, uint256 waktu)",
+  "event Dicatat(bytes32 indexed hash, uint256 waktu, address indexed oleh)"
+];
+const rpc = new JsonRpcProvider(process.env.RPC_URL);
+const kontrak = process.env.CONTRACT_ADDRESS ? new Contract(process.env.CONTRACT_ADDRESS, ABI, rpc) : null;
+const iface = new Interface(ABI);
+
+// Pastikan hash benar sudah ada di kontrak. Jika tx_hash dikirim, transaksinya harus memuat event hash tersebut.
+async function cekChain(hash, tx_hash) {
+  if (tx_hash) {
+    if (!/^0x[0-9a-fA-F]{64}$/.test(tx_hash)) throw new Error("tx_hash tidak valid");
+    const rc = await rpc.waitForTransaction(tx_hash, 1, 60000);
+    const sah = rc?.status === 1 && rc.logs.some(l => l.address.toLowerCase() === process.env.CONTRACT_ADDRESS.toLowerCase() && iface.parseLog(l)?.args.hash === hash);
+    if (!sah) throw new Error("Transaksi tidak mencatat hash catatan ini");
+  }
+  const [ada, waktu] = await kontrak.verifikasi(hash);
+  if (!ada) throw new Error("Hash belum ada di blockchain");
+  return new Date(Number(waktu) * 1000);
+}
 
 const app = express();
 app.use(cors({ origin: "http://localhost:5173" }), express.json());
@@ -116,18 +132,17 @@ app.get("/api/records/:id/surat", auth, h(async (req, res) => {
   buatSuratPdf(res, { id: r.id, data: r.data, pemberi: n(r.data.pemberi_id), penerima: n(r.data.penerima_id), batas: BATAS });
 }));
 
-// Kirim hash ke Sepolia: hanya pengelola, hanya catatan 'disetujui'.
+// Simpan hasil pencatatan (transaksi dikirim frontend): hanya pengelola, hanya catatan 'disetujui'.
 app.post("/api/records/:id/catat", auth, h(async (req, res) => {
   if (req.user.role !== "pengelola") return res.status(403).json({ error: "Hanya pengelola" });
-  if (!kontrak) return res.status(503).json({ error: "Isi ADMIN_PRIVATE_KEY dan CONTRACT_ADDRESS di .env" });
+  if (!kontrak) return res.status(503).json({ error: "Isi CONTRACT_ADDRESS di .env" });
   const r = await ambil(req, res); if (!r) return;
   if (r.status !== "disetujui") return res.status(400).json({ error: "Catatan belum disetujui atau sudah tercatat" });
-  const tx = await kontrak.catat(r.hash);
-  await tx.wait();
-  const [, waktu] = await kontrak.verifikasi(r.hash);
-  await db.query("UPDATE records SET status='tercatat', tx_hash=?, waktu_chain=? WHERE id=?", [tx.hash, new Date(Number(waktu) * 1000), r.id]);
-  await log(req.user.id, r.id, "catat", tx.hash);
-  res.json({ tx_hash: tx.hash });
+  const tx_hash = req.body?.tx_hash || null;
+  const waktu = await cekChain(r.hash, tx_hash);
+  await db.query("UPDATE records SET status='tercatat', tx_hash=?, waktu_chain=? WHERE id=?", [tx_hash, waktu, r.id]);
+  await log(req.user.id, r.id, "catat", tx_hash);
+  res.json({ tx_hash });
 }));
 
 // ===== SELESAI DENGAN PERSETUJUAN DUA PIHAK =====
@@ -162,24 +177,23 @@ app.post("/api/records/:id/setuju-selesai", auth, h(async (req, res) => {
   res.json({ ok: true });
 }));
 
-// Kirim hash penyelesaian ke Sepolia: hanya pengelola, hanya catatan 'selesai_disetujui'.
+// Simpan hasil pencatatan penyelesaian: hanya pengelola, hanya catatan 'selesai_disetujui'.
 app.post("/api/records/:id/catat-selesai", auth, h(async (req, res) => {
   if (req.user.role !== "pengelola") return res.status(403).json({ error: "Hanya pengelola" });
-  if (!kontrak) return res.status(503).json({ error: "Isi ADMIN_PRIVATE_KEY dan CONTRACT_ADDRESS di .env" });
+  if (!kontrak) return res.status(503).json({ error: "Isi CONTRACT_ADDRESS di .env" });
   const r = await ambil(req, res); if (!r) return;
   if (r.status !== "selesai_disetujui") return res.status(400).json({ error: "Penyelesaian belum disetujui kedua pihak atau sudah tercatat" });
-  const tx = await kontrak.catat(r.hash_selesai);
-  await tx.wait();
-  const [, waktu] = await kontrak.verifikasi(r.hash_selesai);
-  await db.query("UPDATE records SET status='selesai', tx_selesai=?, waktu_selesai_chain=?, selesai_at=NOW() WHERE id=?", [tx.hash, new Date(Number(waktu) * 1000), r.id]);
-  await log(req.user.id, r.id, "catat_selesai", tx.hash);
-  res.json({ tx_hash: tx.hash });
+  const tx_hash = req.body?.tx_hash || null;
+  const waktu = await cekChain(r.hash_selesai, tx_hash);
+  await db.query("UPDATE records SET status='selesai', tx_selesai=?, waktu_selesai_chain=?, selesai_at=NOW() WHERE id=?", [tx_hash, waktu, r.id]);
+  await log(req.user.id, r.id, "catat_selesai", tx_hash);
+  res.json({ tx_hash });
 }));
 
 // Verifikasi: hitung ulang hash dari data di database, lalu cocokkan dengan hash tersimpan DAN hash di blockchain.
 // Untuk catatan 'selesai', hash penyelesaian ikut diperiksa dengan cara yang sama.
 app.get("/api/records/:id/verifikasi", auth, h(async (req, res) => {
-  if (!kontrak) return res.status(503).json({ error: "Isi ADMIN_PRIVATE_KEY dan CONTRACT_ADDRESS di .env" });
+  if (!kontrak) return res.status(503).json({ error: "Isi CONTRACT_ADDRESS di .env" });
   const r = await ambil(req, res); if (!r) return;
   if (!["tercatat", "menunggu_selesai", "selesai_disetujui", "selesai"].includes(r.status)) return res.status(400).json({ error: "Catatan belum tercatat di blockchain" });
   const baru = hitungHash(r.data, r.salt);

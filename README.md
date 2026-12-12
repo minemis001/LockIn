@@ -8,9 +8,9 @@ Rencana jangka panjangnya mencakup berbagai jenis perjanjian. Saat ini baru **ca
 
 1. **Buat.** Satu pihak membuat catatan hutang (pemberi, penerima, nominal, jatuh tempo, keterangan). Status: menunggu.
 2. **Setuju atau tolak.** Pihak lawan menyetujui atau menolak. Saat disetujui, sistem membuat hash SHA-256 dari isi catatan ditambah salt acak.
-3. **Catat.** Pengelola mengirim hash ke smart contract di jaringan Sepolia. Status: tercatat.
+3. **Catat.** Pengelola mencatat hash ke smart contract di jaringan Sepolia dengan menandatangani transaksi di MetaMask. Status: tercatat.
 4. **Penyelesaian.** Kedua pihak menyetujui bahwa hutang selesai. Hash penyelesaian dibuat dengan cara yang sama.
-5. **Verifikasi.** Sistem menghitung ulang hash dari data di database, lalu mencocokkannya dengan hash di database dan di blockchain.
+5. **Verifikasi.** Sistem menghitung ulang hash dari data di database, lalu mencocokkannya dengan hash di database dan di blockchain. Blockchain dibaca langsung oleh frontend.
 
 Hanya hash yang disimpan di blockchain. Data lengkap catatan tetap di database.
 
@@ -60,17 +60,17 @@ Setelah menjalankan `seed.js`:
 
 ## Menjalankan
 
-Prasyarat: Node.js, XAMPP (MySQL/MariaDB), ekstensi MetaMask, dan saldo ETH Sepolia untuk akun pengirim transaksi.
+Prasyarat: Node.js, XAMPP (MySQL/MariaDB), ekstensi MetaMask, dan saldo ETH Sepolia untuk akun MetaMask pengelola (harus akun admin kontrak). Verifikasi juga memerlukan MetaMask pada jaringan Sepolia.
 
 1. Buat database dan impor `schema.sql`, lalu jalankan `node seed.js` untuk data demo.
-2. Buat file `.env` di backend, isi koneksi database, rahasia JWT, alamat kontrak, `ADMIN_PRIVATE_KEY`, dan `BATAS_PERINGATAN` (opsional).
+2. Buat file `.env` di backend, isi koneksi database, rahasia JWT, alamat kontrak, dan `BATAS_PERINGATAN` (opsional).
 3. Jalankan backend: `node server.js`.
 4. Di folder `frontend`: `npm install`, lalu `npm run dev`.
 
 ## Batasan
 
 - LockIn hanya **mendeteksi** perubahan data. Ia tidak mencegah atau memulihkan perubahan.
-- Transaksi ke blockchain ditandatangani oleh backend dengan kunci pengelola. MetaMask dipakai untuk menampilkan alamat wallet pengguna.
+- Hanya pengelola yang mengirim transaksi; pengguna biasa menyetujui catatan di aplikasi, bukan dengan tanda tangan wallet.
 - Hanya admin yang dapat mencatat hash ke kontrak.
 - LockIn adalah media pencatatan, bukan jaminan pembayaran dan bukan pengganti akta atau proses hukum.
 

@@ -1,5 +1,5 @@
-import { BrowserProvider } from "ethers";
-import { SEPOLIA_CHAIN_ID, API_URL } from "./config.js";
+import { BrowserProvider, Contract } from "ethers";
+import { CONTRACT_ADDRESS, SEPOLIA_CHAIN_ID, API_URL } from "./config.js";
 
 // Hash dihitung di backend (aturan format ada di komentar backend/server.js).
 let token = sessionStorage.getItem("token"), me = JSON.parse(sessionStorage.getItem("me") || "null");
@@ -16,7 +16,37 @@ async function api(path, { method = "GET", body } = {}) {
   return j;
 }
 function notif(teks, err = false) { const n = $("notif"); n.hidden = !teks; n.textContent = teks; n.className = "notif" + (err ? " err" : ""); }
-const jalan = (fn, tunggu) => async (...a) => { try { if (tunggu) notif(tunggu); await fn(...a); if (tunggu) notif(""); } catch (e) { notif(e.message, true); } };
+const jalan = (fn, tunggu) => async (...a) => { try { if (tunggu) notif(tunggu); await fn(...a); if (tunggu) notif(""); } catch (e) { notif(e.shortMessage || e.message, true); } };
+
+// ===== SMART CONTRACT (dipanggil langsung dari UI lewat MetaMask) =====
+const ABI = [
+  "function admin() view returns (address)",
+  "function catat(bytes32 hash)",
+  "function verifikasi(bytes32 hash) view returns (bool ada, uint256 waktu)"
+];
+async function ambilKontrak() {
+  if (!window.ethereum) throw new Error("MetaMask tidak ditemukan.");
+  const p = new BrowserProvider(window.ethereum);
+  await p.send("eth_requestAccounts", []);
+  if ((await p.getNetwork()).chainId !== SEPOLIA_CHAIN_ID) throw new Error("Pindahkan MetaMask ke jaringan Sepolia.");
+  const signer = await p.getSigner();
+  return { kontrak: new Contract(CONTRACT_ADDRESS, ABI, signer), alamat: await signer.getAddress() };
+}
+// Pengelola menandatangani catat(hash) di MetaMask, lalu backend diberi tahu tx_hash-nya.
+async function catatKeChain(id, aksi) {
+  const r = records.find(x => x.id == id), hash = aksi === "catat" ? r.hash : r.hash_selesai;
+  const { kontrak, alamat } = await ambilKontrak();
+  let tx_hash = null;
+  const [sudahAda] = await kontrak.verifikasi(hash); // sudah tercatat tetapi database belum diperbarui: jangan kirim ulang
+  if (!sudahAda) {
+    if ((await kontrak.admin()).toLowerCase() !== alamat.toLowerCase()) throw new Error("Akun MetaMask ini bukan admin kontrak.");
+    notif("Setujui transaksi di MetaMask, lalu tunggu konfirmasi…");
+    const tx = await kontrak.catat(hash);
+    await tx.wait();
+    tx_hash = tx.hash;
+  }
+  await api(`/api/records/${id}/${aksi}`, { method: "POST", body: { tx_hash } });
+}
 
 // ===== SURAT PERINGATAN (isi dari backend/surat.js lewat /api/config) =====
 const suratHtml = () => `<h3>${esc(cfg.surat.judul)}</h3><span>${esc(cfg.surat.pembuka)}</span><ol>${cfg.surat.poin.map(p => `<li>${esc(p)}</li>`).join("")}</ol>`;
@@ -91,17 +121,25 @@ $("daftar").onclick = e => {
       if (!e.target.closest(".kartu").querySelector(".paham")?.checked) throw new Error("Baca surat peringatan dan centang pernyataan paham dulu.");
       body.paham = true;
     }
-    await api(`/api/records/${id}/${a}`, { method: "POST", body }); await muat();
-  }, a.startsWith("catat") ? "Mengirim hash ke Sepolia, tunggu konfirmasi…" : "")();
+    if (a === "catat" || a === "catat-selesai") await catatKeChain(id, a);
+    else await api(`/api/records/${id}/${a}`, { method: "POST", body });
+    await muat();
+  }, a.startsWith("catat") ? "Menghubungkan ke MetaMask…" : "")();
 };
 
 $("btnVerif").onclick = jalan(async () => {
   const id = $("selVerif").value; if (!id) return;
-  const v = await api(`/api/records/${id}/verifikasi`);
-  const h = $("hasil"); h.hidden = false; h.className = "hasil " + (v.cocok ? "cocok" : "tidak");
-  const w = t => new Date(t).toLocaleString("id-ID");
-  let teks = v.cocok ? `Cocok: data #${id} sama dengan yang disetujui dan tercatat di blockchain (${w(v.waktu_chain)}).` : `Tidak cocok: data #${id} berbeda dari yang disetujui dan dicatat.`;
-  if (v.selesai) teks += v.selesai.cocok ? ` Penyelesaian juga cocok dan tercatat di blockchain (${w(v.selesai.waktu_chain)}).` : " Penyelesaian TIDAK cocok dengan yang tercatat di blockchain.";
+  const v = await api(`/api/records/${id}/verifikasi`); // backend menghitung ulang hash dari database
+  const { kontrak } = await ambilKontrak();
+  const cek = async x => { // blockchain dibaca langsung oleh UI
+    const [ada, waktu] = await kontrak.verifikasi(x.hash_dihitung);
+    return { cocok: ada && x.hash_dihitung === x.hash_tersimpan, waktu: new Date(Number(waktu) * 1000).toLocaleString("id-ID") };
+  };
+  const awal = await cek(v), selesai = v.selesai && await cek(v.selesai);
+  const cocok = awal.cocok && (!selesai || selesai.cocok);
+  const h = $("hasil"); h.hidden = false; h.className = "hasil " + (cocok ? "cocok" : "tidak");
+  let teks = awal.cocok ? `Cocok: data #${id} sama dengan yang disetujui dan tercatat di blockchain (${awal.waktu}).` : `Tidak cocok: data #${id} berbeda dari yang disetujui dan dicatat.`;
+  if (selesai) teks += selesai.cocok ? ` Penyelesaian juga cocok dan tercatat di blockchain (${selesai.waktu}).` : " Penyelesaian TIDAK cocok dengan yang tercatat di blockchain.";
   if (v.selesai_tanpa_bukti) teks += " Catatan ini ditandai selesai sebelum fitur bukti penyelesaian ada, jadi status selesainya hanya di database, tanpa bukti blockchain.";
   h.textContent = teks;
   await muat();
