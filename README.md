@@ -37,6 +37,13 @@ Hanya hash yang disimpan di blockchain. Data lengkap catatan tetap di database.
 
 Alamat kontrak di Sepolia: `0x7CC7FdC040162415EB8076c069C0b177188E75B0`
 
+## Struktur folder
+
+- `contracts/`: smart contract `LockIn.sol`
+- `backend/`: server Express, skema database (`schema.sql`), data demo (`seed.js`), pembuat surat PDF (`surat.js`)
+- `frontend/`: antarmuka Vite (`index.html`, `main.js`, `config.js`)
+- `docs/`: tangkapan layar aplikasi dan kontrak
+
 ## Smart contract
 
 `contracts/LockIn.sol` menyimpan pemetaan hash ke waktu pencatatan dan jumlah catatan.
@@ -60,18 +67,28 @@ Setelah menjalankan `seed.js`:
 
 ## Menjalankan
 
-Prasyarat: Node.js, XAMPP (MySQL/MariaDB), ekstensi MetaMask, dan saldo ETH Sepolia untuk akun MetaMask pengelola (harus akun admin kontrak). Verifikasi juga memerlukan MetaMask pada jaringan Sepolia.
+Prasyarat: Node.js, XAMPP (Apache dan MySQL/MariaDB aktif), ekstensi MetaMask di browser, dan saldo ETH Sepolia untuk akun MetaMask pengelola. Akun MetaMask pengelola harus akun admin kontrak (akun yang men-deploy `LockIn.sol`). Verifikasi juga memerlukan MetaMask pada jaringan Sepolia.
 
-1. Buat database dan impor `schema.sql`, lalu jalankan `node seed.js` untuk data demo.
-2. Buat file `.env` di backend, isi koneksi database, rahasia JWT, alamat kontrak, dan `BATAS_PERINGATAN` (opsional).
-3. Jalankan backend: `node server.js`.
-4. Di folder `frontend`: `npm install`, lalu `npm run dev`.
+1. Database: buka phpMyAdmin, tab Import, pilih `backend/schema.sql`. Skema ini membuat database `lockin` dan semua tabelnya.
+2. Backend: masuk ke folder `backend`, jalankan `npm install`.
+3. Salin `backend/.env.example` menjadi `backend/.env`, lalu isi:
+   - `DB_USER` dan `DB_PASS` sesuai XAMPP (bawaan: `root` dan kosong)
+   - `JWT_SECRET` dengan teks acak yang panjang
+   - `RPC_URL` dan `CONTRACT_ADDRESS` (alamat kontrak di atas)
+   - `BATAS_PERINGATAN` (opsional)
+   Backend tidak memerlukan private key.
+4. Di folder `backend`, jalankan `npm run seed` untuk data demo, lalu `npm start`. Server berjalan di `http://localhost:3000`.
+5. Frontend: masuk ke folder `frontend`, jalankan `npm install`, lalu `npm run dev`. Buka `http://localhost:5173`.
+6. Di MetaMask, pilih jaringan Sepolia. Login sebagai Pengelola untuk mencatat hash; login sebagai Andi atau Budi untuk membuat dan menyetujui catatan.
+
+Jika frontend dijalankan di alamat lain, ubah `API_URL` di `frontend/config.js` dan `origin` CORS di `backend/server.js`.
 
 ## Batasan
 
 - LockIn hanya **mendeteksi** perubahan data. Ia tidak mencegah atau memulihkan perubahan.
 - Hanya pengelola yang mengirim transaksi; pengguna biasa menyetujui catatan di aplikasi, bukan dengan tanda tangan wallet.
 - Hanya admin yang dapat mencatat hash ke kontrak.
+- Pengelola yang memegang akses database dan akun admin dapat mengubah data, membuat hash baru, dan mencatatnya lagi; jejaknya hanya waktu pencatatan dan hash lama di blockchain.
 - LockIn adalah media pencatatan, bukan jaminan pembayaran dan bukan pengganti akta atau proses hukum.
 
 ## Dokumentasi
