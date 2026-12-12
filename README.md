@@ -20,7 +20,7 @@ Hanya hash yang disimpan di blockchain. Data lengkap catatan tetap di database.
 - Hash SHA-256 dengan salt, dicatat di Sepolia
 - Verifikasi catatan terhadap database dan blockchain
 - Penyelesaian hutang yang juga harus disetujui kedua pihak
-- Surat peringatan PDF untuk nominal di atas batas tertentu (bawaan Rp5.000.000), dengan persetujuan "paham" dari kedua pihak
+- Surat peringatan PDF untuk nominal di atas batas tertentu (bawaan Rp1.000.000), dengan persetujuan "paham" dari kedua pihak
 - Riwayat aktivitas
 - Hak akses: pengguna hanya dapat melihat catatannya sendiri
 - Dua peran: pengguna dan pengelola
